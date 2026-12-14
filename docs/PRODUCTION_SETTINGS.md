@@ -1,15 +1,14 @@
 # Production settings: the decided configuration for launch day
 
-What `forum.societyprotocol.io` gets when the plugin release with smart accounts,
+What `forum.societyprotocol.io` gets when the plugin release with
 group sync, gating and the badge mirror ships. Everything here is a decision that is
 already made; this page is the list to apply, in order. Nothing in it is applied to
 production yet. Staging (`staging-forum.societyprotocol.io`) runs the same decisions
 with the Sepolia badge ids (section 10).
 
-Related: `docs/RELEASE_SEQUENCING.md` (why the user transfer comes before the plugin
-release), `docs/UPGRADE.md` (deploy, backup, rollback, settings ownership), and the
-plugin README (`discourse-siwe-auth`: "Transferring users to smart accounts", "Groups
-follow badges", "Token-gated categories", "On-chain badges").
+Related: `docs/UPGRADE.md` (deploy, backup, rollback, settings ownership), and the
+plugin README (`discourse-siwe-auth`: "Groups follow badges", "Token-gated categories",
+"On-chain badges").
 
 Commands run on the box, in the prod container, as the `discourse` user:
 
@@ -24,21 +23,12 @@ section 10). Site settings below are set in the admin UI (Admin > Settings, sear
 
 ## 1. Order of the day
 
-1. Env vars in place (section 9), wallet sign-ins off, full database backup.
-2. Deploy the plugin release and transfer the users to their Light Accounts (plugin
-   README, "Production procedure"). Sign-ins back on.
+1. Env vars in place (section 9), full database backup.
+2. Deploy the plugin release.
 3. Group sync: mapping, bootstrap, `log`, read the report, `enforce` (sections 2 and 3).
 4. Gating: one category for `core-team` (section 4).
 5. Badge mirror: `log`, read the report, `enforce` (section 5).
 6. Presentation: `prioritize_username_in_ux` off (section 7).
-
-**The user transfer (step 2) or group sync in `log` mode must come before the Safe
-batch that moves badges from owner wallets to Light Accounts.** A forum user who is
-still on the old wallet `E` is only judged on `E` (plus the Light Account, if the pair
-is in the plugin's `script/forum-address-map.json`). If the batch moves that member's
-badge to `S` while group sync is already in `enforce`, the member is seen without the
-badge and leaves the group after two runs (about an hour). After the transfer every
-member is judged on `S` and `E` together, so the batch changes nothing for them.
 
 ## 2. Badge to group mapping (mainnet)
 
@@ -261,9 +251,7 @@ What that produced, and what was checked there:
 
 - `siwe:groups:bootstrap[false]` created `governors` and `core-team`, visible to
   members, member list for staff only, closed. The `log` report and the first
-  `enforce` run agreed with `balanceOf` on chain: `governors` holds rehearsal_alice
-  and rehearsal_bob, `core-team` holds rehearsal_alice and rehearsal_carol (each holds
-  the badge on the Light Account). A second `enforce` run reported no changes.
+  `enforce` run agreed with `balanceOf` on chain. A second `enforce` run reported no changes.
 - `siwe:gating:provision[apply]` created the category `core-team-lounge` (core-team
   full, staff full) and set the group's full name; a second `provision` printed
   `nothing to change`; `siwe:gating:audit` printed `AUDIT CLEAN` before and after.
@@ -275,10 +263,6 @@ What that produced, and what was checked there:
   mirrored earlier).
 - The plugin's acceptance scripts passed with these settings in place:
   `gating_acceptance.rb` 34 of 34, `badge_mirror_acceptance.rb` 47 of 47.
-- The user transfer (`rake siwe:smart_accounts:transfer`) was run against a test set
-  in this database: dry run, apply with two merges, second apply (nothing to write),
-  verify, the printed restore SQL through `rails dbconsole -p`, and an apply again.
-  The test users, groups, badges and backup tables were removed afterwards.
 
 ## 11. GitHub environments and the AWS role
 

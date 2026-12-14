@@ -18,7 +18,7 @@ it in outside git; never copy a value from the production env file.
 | `DISCOURSE_SECRET_KEY_BASE` | newly generated (`openssl rand -hex 64`) | Never copied from prod: sessions and tokens must not be valid across environments. |
 | Mail | Mailpit sink, or a real relay | Without working mail, new SIWE users are inactive (section 4). |
 | `DISCOURSE_SIWE_PROJECT_ID` | Reown project with the staging hostname in its domain allowlist | Wallet modal fails to connect from a hostname that is not allowlisted. |
-| `DISCOURSE_SIWE_ETHEREUM_RPC_URL` | mainnet HTTPS RPC (placeholder) | Signature verification (including smart-account signatures) calls it. Empty means verification fails. |
+| `DISCOURSE_SIWE_ETHEREUM_RPC_URL` | mainnet HTTPS RPC (placeholder) | Signature verification (including ERC-1271 contract wallets) calls it. Empty means verification fails. |
 | Badge settings | contract `0x12406bB6d11Cb641e100F1d8595c0C5e63F0bD47`, chain id `11155111`, RPC `https://ethereum-sepolia-rpc.publicnode.com` | The Sepolia badges for group sync (F2) and gating. |
 | `DISCOURSE_SIWE_SOCIETY_SUBGRAPH_URL` / `_TOKEN` | staging gateway (`staging-gateway`), its own token | The staging gateway reads the Sepolia subgraph. |
 
@@ -59,7 +59,7 @@ secure cookie and the Reown allowlist all need a real HTTPS hostname.
 3. **Image drift** against the pinned Discourse tag. Check: label
    `io.societyprotocol.discourse.tag` on the image equals the `FROM` tag in this repo.
 4. **Reown project id and RPC.** Hostname missing from the Reown allowlist, or empty
-   `siwe_project_id` / `siwe_ethereum_rpc_url` (smart-account signature verification needs the RPC).
+   `siwe_project_id` / `siwe_ethereum_rpc_url` (contract-wallet signature verification needs the RPC).
    Check: admin > Settings, search `siwe`; the browser console shows the Reown origin error.
 5. **Inactive SIWE users with no SMTP** (section 4).
 6. **Production env copied to the test box**: same database or Redis, or the same
