@@ -42,7 +42,11 @@ RUN chmod +x /etc/runit/1.d/00-persist-uploads /etc/runit/1.d/01-disable-events 
 # lands in /assets. Compile it here, then skip the boot CSS-only pass.
 WORKDIR /var/www/discourse
 USER discourse
-RUN SKIP_DB_AND_REDIS=1 LOAD_PLUGINS=1 bundle exec rake assets:precompile
+# Prebuild the git commit-graph so DiscourseUpdates.new_features
+# (`git merge-base --is-ancestor`) finishes in <100ms instead of timing out
+# Pitchfork workers (30s) when admins sign in.
+RUN git -C /var/www/discourse commit-graph write --reachable \
+  && SKIP_DB_AND_REDIS=1 LOAD_PLUGINS=1 bundle exec rake assets:precompile
 USER root
 ENV PRECOMPILE_ON_BOOT=0
 ENV DISABLE_LETSENCRYPT=1
