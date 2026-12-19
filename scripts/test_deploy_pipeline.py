@@ -574,6 +574,13 @@ class RollbackImageTests(BoxTestCase):
         self.assertEqual(final[PREV], "sha256:old2")
         self.assertEqual(final[t(5)], "sha256:old5")
 
+    def test_healthy_deploy_prunes_dangling_images_and_caps_build_cache(self):
+        self.seed_running_w()
+        p = self.deploy()
+        self.assertEqual(p.returncode, 0, p.stderr + p.stdout)
+        self.assertIn("docker image prune -f", self.box.calls)
+        self.assertIn("docker builder prune -f --keep-storage=10GB", self.box.calls)
+
 
 class PluginPinFileTests(BoxTestCase):
     """.plugin-pin makes a pin survive pushes; absent or empty means the branch tip."""
