@@ -439,6 +439,11 @@ docker image ls "${repo_part}" --format '{{.Tag}}' \
       docker rmi "${repo_part}:${old}" >/dev/null 2>&1 || true
     done || true
 
+# Reclaim untagged (<none>) images and cap BuildKit cache without touching
+# tagged rollback images (-good/-prev) or running containers.
+docker image prune -f || true
+docker builder prune -f --keep-storage=10GB || true
+
 echo "DEPLOY_OK ${SERVICE} image=${SHA_TAG}"
 REMOTE
 } > "$WORKDIR/remote.sh"
