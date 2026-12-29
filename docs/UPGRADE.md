@@ -34,8 +34,7 @@ and Security categories on meta.discourse.org and the security advisories of
    `docker buildx imagetools inspect discourse/discourse:<tag>` (or `docker pull`
    then `docker image inspect --format '{{index .RepoDigests 0}}'`).
    Update the two `<tag>` labels at the bottom of the `Dockerfile` to the same tag
-   (`scripts/test_placeholders.py` fails if they differ), and the `rubyzip`/events
-   workarounds if the release notes say they changed.
+   (`scripts/test_placeholders.py` fails if they differ). Then go through section 13.
 2. **Push to `staging`.** The workflow runs the `test` job, then `deploy-staging`:
    builds on the box, recreates `staging-forum`, and fails the job if the health
    check or the plugin assertion fails (section 6).
@@ -69,14 +68,10 @@ of unavailability while Discourse boots. The build also runs on the live
 instance (`docker build --network=host` over SSM) and competes with the running
 forum for CPU and memory, so deploy prod at a quiet time.
 
-Migrations: it is **unverified** whether `/sbin/boot` in the base image runs
-`db:migrate`. Check once on staging:
-`docker exec society-staging-forum-1 grep -rn "db:migrate\|MIGRATE_ON_BOOT" /sbin/boot /etc/service /etc/runit 2>/dev/null`.
-If nothing migrates at boot, uncomment the `POST_DEPLOY_CMD` line in the deploy
-job (it runs through `docker exec` in the new container, before the health wait):
-`cd /var/www/discourse && su discourse -c 'bundle exec rake db:migrate'`.
-Applying migrations twice is harmless. Check pending migrations after any bump with
-`docker exec -u discourse -w /var/www/discourse society-staging-forum-1 bundle exec rake db:migrate:status | grep -c '^ *down'` (must print 0).
+Migrations run at every start, before the web workers: the image sets `MIGRATE_ON_BOOT=1` and
+`/etc/service/unicorn/run` acts on it, so `POST_DEPLOY_CMD` in the workflow is not needed. After any bump,
+`docker exec -u discourse -w /var/www/discourse society-staging-forum-1 bundle exec rake db:migrate:status | grep -c '^ *down'`
+must print 0.
 
 ## 4. Pre-deploy backup (prod)
 
@@ -224,15 +219,6 @@ migrated schema: stop the forum and restore the pre-deploy dump
 (`pg_restore --clean --if-exists -U discourse -d discourse` inside the Postgres container).
 That loses everything written since the dump.
 
-## 9. Never use the admin "Upgrade" button in production
-
-If `docker_manager` is installed, its Upgrade page (`/admin/upgrade`) pulls code and
-restarts inside the running container. The change is lost the next time the
-container is recreated and it bypasses the pinned image, plugin SHA and backups.
-Upgrade only through the flow above. Check whether it is present:
-`docker exec society-staging-forum-1 ls /var/www/discourse/plugins | grep -i docker_manager`
-(**verify**; if present, consider removing it in the `Dockerfile`).
-
 ## 8. Staging smoke checklist
 
 Replace `HOST` (`staging-forum.societyprotocol.io`). Run after every staging deploy.
@@ -243,7 +229,7 @@ curl -fsS https://$HOST/srv/status; echo                                   # 1. 
 curl -sS -D - -o /dev/null -A 'Mozilla/5.0' -H 'Accept: application/json' \
   https://$HOST/session/csrf | grep -iE '^(HTTP/|set-cookie: _forum_session|x-discourse-route)'
                               # 2. HTTP 200, _forum_session cookie with "secure", 3. x-discourse-route present
-curl -fsS "https://$HOST/discourse-siwe/message?eth_account=0x0000000000000000000000000000000000000001&chain_id=11155111" \
+curl -fsS "https://$HOST/discourse-siwe/message.json?eth_account=0x0000000000000000000000000000000000000001&chain_id=11155111" \
   | python3 -c 'import json,sys; print(json.load(sys.stdin)["message"].splitlines()[0])'
                               # 4. first line starts with: staging-forum.societyprotocol.io wants you to sign in
 docker inspect -f '{{index .Config.Labels "io.societyprotocol.siwe-auth.ref"}}' society-staging-forum-1
@@ -253,6 +239,12 @@ docker exec society-staging-forum-1 grep -m1 '# version:' /var/www/discourse/plu
 
 A missing `secure` flag or a domain other than the staging host means the proxy is not
 sending `X-Forwarded-Proto: https` or `DISCOURSE_HOSTNAME` is wrong (see `docs/STAGING_ENV.md`).
+
+## 9. Never use the admin "Upgrade" button in production
+
+The page (`/admin/upgrade`) pulls code and restarts inside the running container. The change is lost the
+next time the container is recreated, and it bypasses the pinned image, plugin SHA and backups. The image
+does not bring the plugin behind that page (`docker_manager`). Do not install it.
 
 ## 10. Settings ownership
 
@@ -292,12 +284,12 @@ RUBY
 
 ## 11. Railway leftovers (TODO, not removed)
 
-`fix-nginx.sh` (adds `listen 8080`), `ENV PORT=8080` and `EXPOSE 8080` are Railway-era. They were
+`fix-nginx.sh` (adds `listen 8080`) and `EXPOSE 8080` are Railway-era. They were
 kept because earlier diagnostics on the box curl `127.0.0.1:8080` inside the forum container and the
 Caddy upstream / `apps.yml` port mapping could not be read. To remove them, first run on the box:
 `grep -n -B1 -A4 forum /opt/society/Caddyfile` and
 `docker compose -f /opt/society/apps.yml config | grep -n -A12 'forum:'` (mask secrets) and confirm nothing
-targets 8080, then delete the three items and the `test_placeholders.py` check for `fix-nginx.sh`.
+targets 8080, then delete the two items and the `test_placeholders.py` check for `fix-nginx.sh`.
 Also still pointing at Railway hosts: the probes in `.grok/workflows/outpost-infra-health.rhai`
 (forum-staging host header and cookie probe). Update them to `staging-forum.societyprotocol.io`.
 
@@ -308,7 +300,6 @@ Also still pointing at Railway hosts: the probes in `.grok/workflows/outpost-inf
   without approval. `staging` is also a named environment now (GitHub creates it on first use);
   it needs no reviewers.
 - Optional: a plugin-repo workflow that sends the `plugin-updated` dispatch (section 5).
-- Decide whether to enable `POST_DEPLOY_CMD` after reading section 3 "Migrations".
 
 ### The environment gate does not protect the prod box until the AWS trust policy is narrowed
 
@@ -344,3 +335,104 @@ Do it only after this workflow has run once on each environment (a push to `stag
 Other repos that assume the same role (web client, subgraph) need their own subjects added.
 Staging and prod share one box, so a separate prod role would not stop a staging job from reaching
 prod containers; the real separation is the environment's reviewers plus its branch restriction.
+
+## 13. What to look at in a new image
+
+The `Dockerfile` leans on some details of the Discourse image. How each was in 2027.1.0-latest, and how to check it:
+
+| What | 2027.1.0-latest | If it changes |
+| --- | --- | --- |
+| Native gems | The image has no compiler. A build stage from the same image compiles the plugin's gems | The build fails |
+| Gems that Discourse loads | openssl 4 and rubyzip 3, while `eth` and `rbsecp256k1` ask for older ones. The plugin takes those two lines out of their gemspecs (1.10.1 or newer) | The build fails with `Gem::ConflictError` |
+| JavaScript | Core and the bundled plugins are compiled already. The build compiles only our plugin and fills `public/assets` | `infra/stack/check.sh` finds no script |
+| Calendar | One plugin, `discourse-events`, off by default. Older images had two that clashed | The forum does not start |
+| Version shown to administrators | From a file in the image. There is no Git repository of Discourse any more, so nothing has to be prepared for it | Slow admin pages |
+| PostgreSQL | Discourse ships the tools of version 18 (`PG_MAJOR`) and needs pgvector | See below |
+| Links from `public/uploads`, `log` and `tmp` to `/shared` | Made by `/etc/runit/1.d/00-ensure-links`, already in the image | Uploads get lost with the container |
+
+**Security advisories.** `latest` tags of Docker Hub are built from the main branch, and the tag is moved. The
+digest says which build it is; the commit is in `config/git-utils-overrides.json`. All published advisories
+that do not name an older fixed version than the chosen one:
+
+```bash
+gh api --paginate 'repos/discourse/discourse/security-advisories?state=published&per_page=100' \
+  --jq '.[] | "\(.published_at[:10]) \(.severity) \(.ghsa_id) fixed in \([.vulnerabilities[].patched_versions] | join(", ")): \(.summary)"' | sort | tail -40
+git log --format='%h %cs %s' <commit of the image>..origin/main --grep '^SECURITY'   # fixed since, in a clone of discourse/discourse
+```
+
+For 2027.1.0-latest (commit `29ed30c24`, 29 December 2026): 362 advisories, and none names a fixed version newer
+than 2026.12.0, whose commit is part of this build.
+
+**PostgreSQL 18.** The stack in `infra/stack` uses it because it is the version Discourse itself ships and tests with,
+and because `pg_restore` 18 reads dumps of all older versions. Data gets into the stack as a dump, not as a data folder,
+so it can come from any older version. The deployment of sections 3 to 7 keeps the version it has.
+
+**Prove the database upgrade** before production, with a copy: `infra/stack/restore.sh` loads a dump into the new
+version, compares the rows of every table with the dump and migrates.
+
+## 14. The forum's own server
+
+`infra/stack` is the forum with PostgreSQL, Redis and cloudflared for a server with 4 GB, and
+`.github/workflows/deploy.yml` ships it. It starts only by hand and has nothing to do with `deploy-aws.yml`, which
+sections 3 to 7 describe.
+
+- **Deploy.** Actions > Deploy to the forum server > Run workflow. Branch `staging` builds and deploys to staging, and
+  its summary names the release. Branch `main` with that release deploys the same images to production.
+  Repo variables: `AWS_REGION`, `AWS_ACCOUNT_ID`.
+- **Settings.** `infra/stack/settings.txt` lists them all. A changed setting needs a deploy.
+- **Checks.** `check.sh` runs on the server after each start. If it fails, the server goes back to the release before.
+  A mail server or query gateway that does not answer gives a warning only. To send one real mail:
+  `outpost-compose forum exec forum bundle exec rake 'emails:test[you@example.org]'`.
+- **Way back after a version bump.** See below.
+- **Copies.** `backup.sh`: the database every hour, the uploads once a day. Backups in the admin pages are off.
+- **Rights.** All containers run without root, without capabilities, on a read-only file system. The forum does not use
+  `/sbin/boot`, which needs root for cron, syslog and log rotation: `start-forum` migrates and then starts nginx and the
+  web workers, and Docker keeps the logs. nginx and Discourse run as the same user. Folders that Discourse writes at
+  every start (`tmp`, `app/assets/generated`) are volumes, emptied and filled again from the image.
+- **Memory.** Measured with two web workers and three background jobs: 0.9 to 1.0 GB idle, 1.2 GB with 20 visitors at
+  once, 1.6 GB with a console task beside it. Limit 2.5 GB. PostgreSQL 200 MB of 640, Redis 20 MB of 192.
+- **Commands** in the running forum: `outpost-compose forum exec forum bundle exec rails runner '…'`.
+
+### Restoring a copy
+
+`outpost-restore forum` fetches a copy, and `infra/stack/restore.sh` loads it into a database of its own, compares the
+rows of every table with the dump and migrates it. Only then does it take the place of the present database. If
+something fails before that, the present database is untouched, and the same command can run again.
+
+The database from before is kept as `discourse_before_<time>` and never deleted by a script. The last lines name it and
+the command to delete it. All of them: `outpost-compose forum exec postgres psql --list`.
+
+### Way back after a version bump
+
+After a failed check the server goes back to the release before by itself, but that does not undo changes in the
+database. If the old version does not work with the changed database, or a problem shows up days later, load the copy
+from before the change with the old release. **What was written since that copy is lost** (it stays in
+`discourse_before_<time>`).
+
+`before-deploy.sh` makes a copy before every deploy, in `/opt/outpost/forum/before-deploy`:
+
+```
+20270202T090000Z_release-1a2b3c4d5e6f_database-20261221101500-4210     before the version change
+20270209T090000Z_release-1a2b3c4d5e6f_database-20270126083000-4260     second try: the first had changed the database
+```
+
+`release` is the one that was live at that time (the start of its digest), `database` the newest migration and the
+number of migrations. A new version changes the second. The newest copy of each of the last five states is kept.
+
+1. As root on the server. The lock keeps deploys and hourly copies away until you leave this shell.
+   ```bash
+   cd /opt/outpost/forum && exec 9> lock && flock 9
+   ls -1 before-deploy
+   readlink current; grep . releases/*/digest
+   ```
+2. Choose the **copy**: the newest one with the `database` from before the version change. Choose the **release** folder:
+   the one whose digest starts with what the copy says after `release-`. The last three releases are there.
+3. Load the copy with the scripts of the old release, not with those in `current`:
+   ```bash
+   cd releases/<folder of the old release>
+   GOING_BACK=1 ./before-deploy.sh                      # sets the database password this release knows
+   ./restore.sh ../../before-deploy/<the copy>          # refuses a copy that a newer version has changed
+   ./check.sh && ln -sfn "$PWD" ../../current && exit
+   ```
+4. For production, deploy the same release once more with the workflow, so that the image store keeps its images.
+   Do not deploy the newer version again before its problem is solved.
