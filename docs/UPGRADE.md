@@ -94,12 +94,16 @@ server and no password is needed (local socket). Uploads are not in the dump;
 they live on the forum volume (`persist-uploads.sh`). An EBS snapshot of the
 instance is the alternative if the dump is too slow.
 
-For staging use the staging container and a folder of its own. The staging forum has no volume, so every
-deploy starts with the seed uploads only. To keep the others, copy them out before the deploy and back after it:
+For staging use the staging container and a folder of its own. The staging forum has no volume, so every new
+container starts with the seed uploads only: after a deploy, also a failed one, and after a way back (section 7).
+To keep the others, copy them out before and back after it, always from the same directory. The `/.` matters:
+without it a second copy lands in `staging-uploads/uploads`, and the forum does not find those files. The folder
+keeps the files of earlier copies, so a second try after a failed deploy loses nothing.
 
 ```bash
-docker cp society-staging-forum-1:/shared/uploads ./staging-uploads
-# after the deploy
+mkdir -p staging-uploads
+docker cp society-staging-forum-1:/shared/uploads/. ./staging-uploads/
+# after the deploy or the way back
 docker cp ./staging-uploads/. society-staging-forum-1:/shared/uploads/
 docker exec society-staging-forum-1 chown -R discourse:www-data /shared/uploads
 ```
@@ -226,6 +230,9 @@ the live tag is `-good` again; the next healthy deploy advances `-good`/`-prev` 
 
 To go further back, use `society-forum:prod-prev` or `docker tag society-forum:prod-<sha> society-forum:prod`.
 
+**Staging uploads:** every way back in this section makes a new container. On staging, copy the uploads out before
+it and back after it (section 4), or all but the seed files are gone.
+
 ### Way back after a change of the Discourse version
 
 The command above is not enough here. The new version changes the database at its first start, also when a
@@ -251,7 +258,7 @@ docker exec $PG psql -U discourse -d postgres -v ON_ERROR_STOP=1 \
   -c "ALTER DATABASE discourse RENAME TO discourse_failed_$(date -u +%Y%m%d%H%M)" -c "CREATE DATABASE discourse"
 docker exec -i $PG pg_restore -U discourse -d discourse --exit-on-error < "$DUMP"
 
-# A forum that is stopped while it migrates leaves a lock behind, and the next start waits for up to 20 minutes.
+# A forum that is stopped while it migrates leaves a lock behind, and the next start waits for up to 5 minutes.
 export REDISCLI_AUTH="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $FORUM | sed -n 's/^DISCOURSE_REDIS_PASSWORD=//p')"
 docker exec -e REDISCLI_AUTH $REDIS redis-cli DEL db_migration
 
@@ -265,7 +272,8 @@ docker compose -f apps.yml up -d --no-deps --force-recreate $E-forum
   would stay, and the next try to upgrade stops at them.
 - Revert the version change on the branch, or the next push deploys it again.
 - Once nothing is missing, delete the database that was set aside: `DROP DATABASE "discourse_failed_<time>"`.
-- The lock also matters without a way back: after a failed start, delete it before you deploy again.
+- The lock also matters without a way back: after a failed start, delete it before you deploy again. Waiting for
+  it takes up to half of the 10 minutes that the health check allows.
 
 ## 8. Staging smoke checklist
 
