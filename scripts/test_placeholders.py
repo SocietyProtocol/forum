@@ -40,6 +40,9 @@ def main() -> int:
         raise SystemExit("Dockerfile does not keep uploads on the volume")
     if "seed-uploads" not in dockerfile:
         raise SystemExit("Dockerfile does not seed restored uploads")
+    for patch in sorted((ROOT / "patches").glob("*.patch")):
+        if f"git apply --verbose /opt/discourse-patches/{patch.name}" not in dockerfile:
+            raise SystemExit(f"Dockerfile does not apply patches/{patch.name}")
     logo = ROOT / "seed-uploads/default/original/1X/8125148fe00ab5c849944c6b650d62754c2a3c33.png"
     if not logo.is_file():
         raise SystemExit("seed uploads are missing the site logo")

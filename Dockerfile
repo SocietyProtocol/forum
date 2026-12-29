@@ -42,6 +42,9 @@ RUN chmod +x /etc/runit/1.d/00-persist-uploads /etc/runit/1.d/01-disable-events 
 # lands in /assets. Compile it here, then skip the boot CSS-only pass.
 WORKDIR /var/www/discourse
 USER discourse
+# git apply changes nothing and fails the build if any part of a patch does not fit.
+COPY patches/bookmark-search.patch /opt/discourse-patches/bookmark-search.patch
+RUN git apply --verbose /opt/discourse-patches/bookmark-search.patch
 # Prebuild the git commit-graph so DiscourseUpdates.new_features
 # (`git merge-base --is-ancestor`) finishes in <100ms instead of timing out
 # Pitchfork workers (30s) when admins sign in.

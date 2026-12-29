@@ -1,0 +1,84 @@
+Bookmark search: bind each value once, so "?" and ":" in a search are plain text.
+Upstream commit 3db8beaf7686a99b3558775538bdcb7cc8279422, unchanged. Delete this file
+and its Dockerfile step once the base image contains that commit.
+
+diff --git a/app/services/base_bookmarkable.rb b/app/services/base_bookmarkable.rb
+index d232c46be1df1..39b75dd861f74 100644
+--- a/app/services/base_bookmarkable.rb
++++ b/app/services/base_bookmarkable.rb
+@@ -66,7 +66,8 @@ def self.list_query(user, guardian)
+   # Called from BookmarkQuery when the initial results have been returned by
+   # perform_list_query. The search_query should join additional tables required
+   # to filter the bookmarks further, as well as defining a string used for
+-  # where_sql, which can include comparisons with the :q parameter.
++  # where_sql. where_sql is used as raw SQL, so bind any values first, e.g.
++  # ActiveRecord::Base.sanitize_sql_array(["my_table.title ILIKE ?", query]).
+   #
+   # @param [Bookmark::ActiveRecord_Relation] bookmarks The bookmark records returned by perform_list_query
+   # @param [String] query The search query from the user surrounded by the %% wildcards
+diff --git a/app/services/registered_bookmarkable.rb b/app/services/registered_bookmarkable.rb
+index f09c2be179627..b7983fd435f57 100644
+--- a/app/services/registered_bookmarkable.rb
++++ b/app/services/registered_bookmarkable.rb
+@@ -41,9 +41,9 @@ def perform_list_query(user, guardian)
+   # See BaseBookmarkable#search_query for argument docs.
+   def perform_search_query(bookmarks, query, ts_query)
+     bookmarkable_klass.search_query(bookmarks, query, ts_query) do |bookmarks_joined, where_sql|
+-      # Take into account plugins needing placeholders with ?
+-      query = where_sql.include?("?") ? [query, query] : [query]
+-      bookmarks_joined.where("#{where_sql} OR bookmarks.name ILIKE ?", *query)
++      # where_sql can contain quoted user input, so it must not go through placeholder substitution
++      name_sql = Bookmark.sanitize_sql_array(["bookmarks.name ILIKE ?", query])
++      bookmarks_joined.where("(#{where_sql}) OR #{name_sql}")
+     end
+   end
+ 
+diff --git a/plugins/chat/lib/chat/message_bookmarkable.rb b/plugins/chat/lib/chat/message_bookmarkable.rb
+index 7e7b17212b6b7..24bd589d73131 100644
+--- a/plugins/chat/lib/chat/message_bookmarkable.rb
++++ b/plugins/chat/lib/chat/message_bookmarkable.rb
+@@ -39,7 +39,10 @@ def self.list_query(user, guardian)
+     end
+ 
+     def self.search_query(bookmarks, query, ts_query, &bookmarkable_search)
+-      bookmarkable_search.call(bookmarks, "chat_messages.message ILIKE ?")
++      bookmarkable_search.call(
++        bookmarks,
++        ActiveRecord::Base.sanitize_sql_array(["chat_messages.message ILIKE ?", query]),
++      )
+     end
+ 
+     def self.validate_before_create(guardian, bookmarkable)
+diff --git a/plugins/discourse-data-explorer/lib/discourse_data_explorer/query_group_bookmarkable.rb b/plugins/discourse-data-explorer/lib/discourse_data_explorer/query_group_bookmarkable.rb
+index b8a75141fba09..ee20df34f2757 100644
+--- a/plugins/discourse-data-explorer/lib/discourse_data_explorer/query_group_bookmarkable.rb
++++ b/plugins/discourse-data-explorer/lib/discourse_data_explorer/query_group_bookmarkable.rb
+@@ -40,7 +40,10 @@ def self.list_query(user, guardian)
+ 
+     # Searchable only by data_explorer_queries name
+     def self.search_query(bookmarks, query, ts_query, &bookmarkable_search)
+-      bookmarkable_search.call(bookmarks, "data_explorer_queries.name ILIKE ?")
++      bookmarkable_search.call(
++        bookmarks,
++        ActiveRecord::Base.sanitize_sql_array(["data_explorer_queries.name ILIKE ?", query]),
++      )
+     end
+ 
+     def self.validate_before_create(guardian, bookmarkable)
+diff --git a/spec/lib/bookmark_query_spec.rb b/spec/lib/bookmark_query_spec.rb
+index b128dd533d7ef..ea376be887d7f 100644
+--- a/spec/lib/bookmark_query_spec.rb
++++ b/spec/lib/bookmark_query_spec.rb
+@@ -133,9 +133,9 @@ def bookmark_query(user: nil, guardian: nil, search_term: nil, per_page: nil)
+         )
+       end
+ 
+-      it "handles colons in search term" do
+-        named_bookmark.update!(name: "Review with:images")
+-        expect(bookmark_query(search_term: "with:images").list_all.map(&:id)).to eq(
++      it "treats colons and question marks in the search term as plain text" do
++        named_bookmark.update!(name: "Review with:images? 猫")
++        expect(bookmark_query(search_term: "with:images? 猫").list_all.map(&:id)).to eq(
+           [named_bookmark.id],
+         )
+       end

@@ -36,6 +36,10 @@ and Security categories on meta.discourse.org and the security advisories of
    Update the two `<tag>` labels at the bottom of the `Dockerfile` to the same tag
    (`scripts/test_placeholders.py` fails if they differ), and the `rubyzip`/events
    workarounds if the release notes say they changed.
+   `patches/` holds upstream changes that the base image does not have yet; the build
+   stops when one no longer fits. Delete a patch and its `Dockerfile` step once the new
+   tag contains the commit named in the file. `scripts/test_bookmark_search.sh <image>`
+   tests the bookmark search of a built image (Docker only, nothing live).
 2. **Push to `staging`.** The workflow runs the `test` job, then `deploy-staging`:
    builds on the box, recreates `staging-forum`, and fails the job if the health
    check or the plugin assertion fails (section 6).
