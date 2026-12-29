@@ -402,6 +402,9 @@ something fails before that, the present database is untouched, and the same com
 The database from before is kept as `discourse_before_<time>` and never deleted by a script. The last lines name it and
 the command to delete it. All of them: `outpost-compose forum exec postgres psql --list`.
 
+Only a daily copy holds the uploads. If those are lost too, restore the newest daily copy first and then the newest
+hourly one: a copy without uploads leaves the uploads on the server as they are.
+
 ### Way back after a version bump
 
 After a failed check the server goes back to the release before by itself, but that does not undo changes in the
