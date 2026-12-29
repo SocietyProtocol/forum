@@ -51,11 +51,10 @@ secure cookie and the Reown allowlist all need a real HTTPS hostname.
    `FORCE_HTTPS=true` with no TLS terminator, breaks the secure cookie and the nonce.
    Check: run the smoke checklist in `docs/UPGRADE.md` section 8 (secure `_forum_session`,
    message domain equals the host).
-2. **Built from stock discourse_docker, not this `Dockerfile`.** Symptoms: boot crash from
-   `discourse-events` plus `discourse-calendar` (MultiplePrependBlocks), a failed native build for
-   a missing `rubyzip` gem, or the SIWE JavaScript never compiled because boot-time precompile is
+2. **Built from stock discourse_docker, not this `Dockerfile`.** Symptoms: a failed native build for
+   a missing compiler or `rubyzip` gem, or the SIWE JavaScript never compiled because boot-time precompile is
    skipped (the login page has no wallet button). Check: `docker image inspect` shows the labels
-   `io.societyprotocol.*`; the plugin directory contains no `discourse-events` sibling.
+   `io.societyprotocol.*`.
 3. **Image drift** against the pinned Discourse tag. Check: label
    `io.societyprotocol.discourse.tag` on the image equals the `FROM` tag in this repo.
 4. **Reown project id and RPC.** Hostname missing from the Reown allowlist, or empty

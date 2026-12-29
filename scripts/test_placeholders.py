@@ -16,6 +16,10 @@ REQUIRED = [
 ]
 
 
+def from_line_image(dockerfile: str) -> str:
+    return re.findall(r"^FROM (\S+)", dockerfile, re.M)[0]
+
+
 def main() -> int:
     example = (ROOT / ".env.example").read_text(encoding="utf-8")
     dockerfile = (ROOT / "Dockerfile").read_text(encoding="utf-8")
@@ -24,12 +28,12 @@ def main() -> int:
         raise SystemExit(f"missing placeholders: {missing}")
     if "REPLACE_WITH_SMTP_HOST" not in example:
         raise SystemExit("SMTP host is not a placeholder")
-    if "discourse/discourse:2026.8.0-latest.1" not in dockerfile:
+    if "discourse/discourse:2027.1.0-latest" not in dockerfile:
         raise SystemExit("Dockerfile does not use the matching production Discourse image")
     if "discourse-siwe-auth" not in dockerfile:
         raise SystemExit("Dockerfile does not install the SIWE plugin")
-    if "disable-events.sh" not in dockerfile:
-        raise SystemExit("Dockerfile does not disable the conflicting events plugin")
+    if "disable-events" in dockerfile:
+        raise SystemExit("Dockerfile removes discourse-events, which is the only calendar plugin now")
     if "fix-nginx.sh" not in dockerfile:
         raise SystemExit("Dockerfile does not listen on port 8080")
     if "assets:precompile" not in dockerfile:
@@ -45,9 +49,11 @@ def main() -> int:
         raise SystemExit("seed uploads are missing the site logo")
     # The Railway-era "stays on the current host" comment check is gone: it
     # asserted wording, not behaviour, and the Dockerfile no longer carries it.
-    from_tag = re.search(r"^FROM discourse/discourse:([^@\s]+)(@sha256:[0-9a-f]{64})?\s*$", dockerfile, re.M)
+    from_tag = re.search(r"^FROM discourse/discourse:([^@\s]+)@sha256:[0-9a-f]{64} AS discourse$", dockerfile, re.M)
     if not from_tag:
-        raise SystemExit("Dockerfile FROM line is not a pinned discourse/discourse tag")
+        raise SystemExit("Dockerfile FROM line is not a discourse/discourse tag pinned by digest")
+    if set(re.findall(r"^FROM (\S+)", dockerfile, re.M)) != {from_line_image(dockerfile), "discourse"}:
+        raise SystemExit("Every stage has to start from the one pinned image")
     if f'io.societyprotocol.discourse.tag="{from_tag.group(1)}"' not in dockerfile:
         raise SystemExit("Dockerfile Discourse tag label does not match the FROM tag")
     if f'org.opencontainers.image.base.name="discourse/discourse:{from_tag.group(1)}"' not in dockerfile:
