@@ -1,0 +1,117 @@
+# The forum with its own database and Redis, behind its own Cloudflare Tunnel, for a server with 4 GB of memory.
+# No published ports: cloudflared connects out to Cloudflare and passes requests on to http://forum.
+# Needed from the server: GATEWAY_IP, the private address of the server with the query gateway.
+name: forum
+
+x-service: &service
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  pids_limit: 256
+  logging:
+    driver: local
+    options: { max-size: 10m, max-file: '5' }
+
+services:
+  forum:
+    <<: *service
+    image: ${FORUM_IMAGE:?}
+    user: discourse
+    init: true # collects ended processes of the image tools
+    command: start-forum
+    env_file: [{ path: env/forum.env, format: raw }]
+    environment:
+      DISCOURSE_DB_HOST: postgres
+      DISCOURSE_REDIS_HOST: redis
+      DISCOURSE_FORCE_HTTPS: 'true'
+      DISCOURSE_SIDEKIQ_WORKERS: '3'
+      DISCOURSE_SIWE_SOCIETY_SUBGRAPH_URL: http://gateway.internal:8080/graphql
+      # The forum runs without email, so there is no mail server. These three belong to it and are not in the admin
+      # pages. The others are in the plugin's README, "Accounts without email".
+      DISCOURSE_ALLOW_EMAIL_INVITES: 'false'
+      DISCOURSE_ENABLE_SECONDARY_EMAILS: 'false'
+      DISCOURSE_ENABLE_PASSKEYS: 'false'
+      # backup.sh makes the copies, so there is no need for the whole database to be on offer in the admin pages
+      DISCOURSE_ENABLE_BACKUPS: 'false'
+      UNICORN_WORKERS: '2'
+      HOME: /tmp
+    extra_hosts: ['gateway.internal:${GATEWAY_IP:?}']
+    volumes:
+      - shared:/shared
+      - nginx-cache:/var/nginx/cache
+      - tmp:/var/www/discourse/tmp # emptied at every start, like the next one
+      - generated:/var/www/discourse/app/assets/generated
+    tmpfs:
+      - /tmp
+      - /var/log/nginx:uid=1000
+    networks: [default, database, redis]
+    depends_on:
+      postgres: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    mem_limit: 2560m
+    stop_grace_period: 40s # a request may take 30 seconds
+    healthcheck:
+      test: [CMD, curl, --fail, --silent, --max-time, '5', --header, 'X-Forwarded-Proto: https', 'http://127.0.0.1/srv/status']
+      interval: 15s
+      timeout: 6s
+      retries: 4
+      start_period: 15m # the first start of a new version changes the database first
+      start_interval: 3s
+
+  postgres:
+    <<: *service
+    image: ${POSTGRES_IMAGE:?}
+    env_file: [{ path: env/postgres.env, format: raw }]
+    volumes: ['postgres:/var/lib/postgresql']
+    tmpfs: [/tmp, '/run/postgresql:uid=999,gid=999']
+    shm_size: 128m
+    networks: [database]
+    mem_limit: 640m
+    stop_grace_period: 60s
+    healthcheck: &check
+      test: [CMD, pg_isready, --quiet, --host=127.0.0.1, --username=discourse, --dbname=discourse]
+      interval: 15s
+      timeout: 5s
+      retries: 4
+      start_period: 60s
+      start_interval: 2s
+
+  # Holds waiting jobs, counters and caches. No password: only the forum is on this network.
+  redis:
+    <<: *service
+    image: redis:8.12.2-alpine@sha256:7c001f908c1ff6b7cb87fabf75dce17abea4de0f4a4a1e26d94a43a7c2a4ddb2
+    user: redis
+    command: redis-server --save 300 1 --maxmemory 128mb --maxmemory-policy noeviction
+    volumes: ['redis:/data']
+    networks: [redis]
+    mem_limit: 192m
+    healthcheck:
+      <<: *check
+      test: [CMD, redis-cli, ping]
+
+  cloudflared:
+    <<: *service
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    command: tunnel --no-autoupdate --metrics 127.0.0.1:20241 run
+    env_file: [{ path: env/cloudflared.env, format: raw }]
+    mem_limit: 96m
+    healthcheck:
+      test: [CMD, cloudflared, tunnel, --metrics, '127.0.0.1:20241', ready]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+
+volumes:
+  shared: # uploads
+  nginx-cache:
+  tmp:
+  generated:
+  postgres:
+  redis:
+
+networks:
+  default: # the way out: Cloudflare, Ethereum RPC, the query gateway
+  database: { internal: true }
+  redis: { internal: true }
