@@ -47,8 +47,7 @@ COPY --from=build --chown=discourse:discourse /var/www/discourse/public/assets p
 COPY --from=build --chown=discourse:discourse /var/www/discourse/app/assets/generated/discourse-siwe-auth app/assets/generated/discourse-siwe-auth
 COPY seed-uploads /opt/discourse-seed-uploads
 COPY --chmod=755 persist-uploads.sh /etc/runit/1.d/00-persist-uploads
-# Two ways to start, one image: /sbin/boot (runit, as root) with deploy-aws.yml, and
-# start-forum without root with infra/stack/compose.yml.
+# infra/stack/compose.yml starts the forum with this, without root, in place of the image's own /sbin/boot.
 COPY --chmod=755 infra/stack/forum/start.sh /usr/local/bin/start-forum
 COPY infra/stack/forum/nginx.conf /etc/nginx/forum.conf
 COPY fix-nginx.sh /tmp/fix-nginx.sh

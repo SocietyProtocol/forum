@@ -10,15 +10,13 @@ Related: `docs/UPGRADE.md` (deploy, backup, rollback, settings ownership), and t
 plugin README (`discourse-siwe-auth`: "Groups follow badges", "Token-gated categories",
 "On-chain badges").
 
-Commands run on the box, in the prod container, as the `discourse` user:
+Commands run on the forum's server, in its container:
 
 ```bash
-docker exec -u discourse -w /var/www/discourse society-prod-forum-1 bundle exec rake '<task>'
+outpost-compose forum exec forum bundle exec rake '<task>'
 ```
 
-A rake or `rails runner` process needs about 1 GB on top of the running app. If the
-container has a memory limit, raise it first and restore it afterwards (`docs/UPGRADE.md`
-section 10). Site settings below are set in the admin UI (Admin > Settings, search
+Site settings below are set in the admin UI (Admin > Settings, search
 `siwe`) so they stay editable; none of them belongs in the env file.
 
 ## 1. Order of the day
@@ -202,7 +200,7 @@ hand or through the gating config (section 2).
 
 ## 9. Environment variables the prod forum needs for the plugin
 
-Names only; values live in `/opt/society/env/forum-prod.env` on the box and in the
+Names only; values live in the Parameter Store under `/outpost/production/forum` and in the
 password manager. Each one shadows the site setting of the same name and makes it
 read-only in the admin UI.
 
@@ -263,37 +261,3 @@ What that produced, and what was checked there:
   mirrored earlier).
 - The plugin's acceptance scripts passed with these settings in place:
   `gating_acceptance.rb` 34 of 34, `badge_mirror_acceptance.rb` 47 of 47.
-
-## 11. GitHub environments and the AWS role
-
-In `SocietyProtocol/forum`:
-
-- **`production`** exists, with required reviewer `zedd3v` and deployment limited to
-  the branch `main`. The `deploy-prod` job waits for that approval.
-- **`staging`** is limited to the branch `staging` and has no reviewers.
-
-The approval only protects the box once the IAM role `society-github-deploy` stops
-accepting every workflow of the repo (`docs/UPGRADE.md` section 12). Its trust policy
-lists the forum repo in two subject forms, the plain one and the one with ids:
-
-```
-repo:SocietyProtocol/forum:*
-repo:SocietyProtocol@*/forum@*:*
-```
-
-Narrow these two, and only these two, to the two environments:
-
-```
-repo:SocietyProtocol/forum:environment:production
-repo:SocietyProtocol/forum:environment:staging
-repo:SocietyProtocol@*/forum@*:environment:production
-repo:SocietyProtocol@*/forum@*:environment:staging
-```
-
-Keep the `StringLike` operator (the id form needs the wildcards), keep the `aud`
-condition, and keep the entries of the other repositories (`web3-app-client`,
-`web3-app-subgraph`, `docs`, `specs`) exactly as they are: they deploy with the same
-role. **Do this only after one successful deploy through each environment** (a staging
-deploy, then an approved `main` deploy). Narrowing earlier makes the next deploy fail
-with `Not authorized to perform sts:AssumeRoleWithWebIdentity`. Nothing in this repo
-changes IAM; it is August's change in the AWS console or CLI.
