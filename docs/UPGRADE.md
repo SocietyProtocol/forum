@@ -29,7 +29,7 @@ and Security categories on meta.discourse.org and the security advisories of
 1. **Branch off `staging`.** Change the `FROM` line in `Dockerfile` to the new tag, pinned by digest:
    `FROM discourse/discourse:<tag>@sha256:<digest>`. Get the digest with
    `docker buildx imagetools inspect discourse/discourse:<tag>`. Update the two `<tag>` labels at the bottom of the
-   `Dockerfile` to the same tag (`scripts/test_placeholders.py` fails if they differ). Then go through section 13.
+   `Dockerfile` and the one in `scripts/test_placeholders.py` to the same tag. Then go through section 13.
 2. **Merge into `staging`.** This builds the images and deploys them to staging.
 3. **Smoke test.** Run the checklist in section 8 against staging.
 4. **Fritz checks settings.** Compare staging's overridden settings with the
@@ -57,8 +57,11 @@ change ships by a pull request into `staging` that changes this file, and reache
 `infra/stack/check.sh` runs on the server after each start. If it fails, the server goes back to the release before by
 itself, and the run on GitHub is red. The full output is in AWS, under Systems Manager > Run Command.
 
-A push to `main` waits up to 20 minutes for the release from staging. "Nothing with exactly these files ran on staging"
-means that `main` holds something that `staging` does not: merge it into `staging` first, then start the deploy by hand.
+A push to `main` waits up to 20 minutes for the release from staging. "No release with exactly these files ran on
+staging" means that the deploy to staging is not finished or failed, or that `main` holds something that `staging` does
+not. Get staging green with the same files, then: Actions > Deploy to the forum server > Run workflow, on `main`. The
+button "Re-run" does nothing here. If staging built the same files twice, `main` takes the first release. For the
+second, give its `sha256:…` by hand.
 
 ## 7. Going back
 

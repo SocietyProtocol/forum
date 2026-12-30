@@ -17,8 +17,12 @@ registry=$account_registry/outpost/forum
 # Swaps the job's GitHub identity for an hour with the deploy role. No action from someone else sees the token.
 AWS_WEB_IDENTITY_TOKEN_FILE=$(mktemp)
 export AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN=arn:aws:iam::$AWS_ACCOUNT_ID:role/outpost-$env-forum-deploy
-curl --fail --silent --show-error --header "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-  "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq --raw-output --exit-status .value > "$AWS_WEB_IDENTITY_TOKEN_FILE"
+sign_in() {
+  rm -rf ~/.aws/cli/cache # or it goes on with the hour that has already begun
+  curl --fail --silent --show-error --header "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+    "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq --raw-output --exit-status .value > "$AWS_WEB_IDENTITY_TOKEN_FILE"
+}
+sign_in
 aws ecr get-login-password | docker login --username AWS --password-stdin "$account_registry" > /dev/null
 
 files=files-$(git rev-parse 'HEAD^{tree}') # the same for a merge that changes nothing
@@ -56,8 +60,12 @@ else
       [[ -z $release ]] || break
       sleep 30
     done
-    [[ -n $release ]] || { echo 'Nothing with exactly these files ran on staging. Merge them into staging first, then run this again.' >&2; exit 1; }
+    [[ -n $release ]] || {
+      echo 'No release with exactly these files ran on staging. When its deploy is green there: Actions > Run workflow, on main.' >&2
+      exit 1
+    }
   fi
+  sign_in # a full hour for the deploy, also after the wait
   [[ $(in_store "on-staging-${release#sha256:}") == "$release" ]] || { echo 'This release never ran on staging.' >&2; exit 1; }
 fi
 
@@ -100,3 +108,4 @@ if [[ $env == staging ]]; then
   # A mark cannot move. A second run with the same files keeps the first release, which ran on staging too.
   [[ -n $(in_store "$files") ]] || mark "$registry/release@$release" "$files"
 fi
+[[ $env != production ]] || echo "On production: \`$release\`" >> "$GITHUB_STEP_SUMMARY"
