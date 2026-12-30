@@ -45,7 +45,8 @@ and Security categories on meta.discourse.org and the security advisories of
 5. **Merge `staging` into `main`** (PR). The `deploy-prod` job waits for the
    `production` environment approval (one-time GitHub setup, section 12).
 6. **Before approving prod: back up the database (section 4).** The pipeline
-   does not take the backup for you.
+   does not take the backup for you. When the Discourse version changes, do it on staging too,
+   before step 2: without that copy there is no complete way back (section 7).
 7. **Approve.** The job builds, recreates `prod-forum`, waits up to 10 minutes for
    `/srv/status` and checks the plugin SHA. Only when all of that passes does it tag the
    new image `society-forum:prod-good` (the old `-good` becomes `-prev`, section 7).
@@ -73,7 +74,7 @@ Migrations run at every start, before the web workers: the image sets `MIGRATE_O
 `docker exec -u discourse -w /var/www/discourse society-staging-forum-1 bundle exec rake db:migrate:status | grep -c '^ *down'`
 must print 0.
 
-## 4. Pre-deploy backup (prod)
+## 4. Pre-deploy backup
 
 The forum database lives in its own Postgres container (compose project
 `society-db`, **verify** with `docker ps --format '{{.Names}}' | grep forum-postgres`):
@@ -92,6 +93,20 @@ It runs inside the Postgres container, so the client version always matches the
 server and no password is needed (local socket). Uploads are not in the dump;
 they live on the forum volume (`persist-uploads.sh`). An EBS snapshot of the
 instance is the alternative if the dump is too slow.
+
+For staging use the staging container and a folder of its own. The staging forum has no volume, so every new
+container starts with the seed uploads only: after a deploy, also a failed one, and after a way back (section 7).
+To keep the others, copy them out before and back after it, always from the same directory. The `/.` matters:
+without it a second copy lands in `staging-uploads/uploads`, and the forum does not find those files. The folder
+keeps the files of earlier copies, so a second try after a failed deploy loses nothing.
+
+```bash
+mkdir -p staging-uploads
+docker cp society-staging-forum-1:/shared/uploads/. ./staging-uploads/
+# after the deploy or the way back
+docker cp ./staging-uploads/. society-staging-forum-1:/shared/uploads/
+docker exec society-staging-forum-1 chown -R discourse:www-data /shared/uploads
+```
 
 ## 5. How a plugin change ships
 
@@ -214,10 +229,51 @@ health check leaves the broken container running until someone runs it. After th
 the live tag is `-good` again; the next healthy deploy advances `-good`/`-prev` as above.
 
 To go further back, use `society-forum:prod-prev` or `docker tag society-forum:prod-<sha> society-forum:prod`.
-If the failed release applied Discourse migrations, the old image may not run on the
-migrated schema: stop the forum and restore the pre-deploy dump
-(`pg_restore --clean --if-exists -U discourse -d discourse` inside the Postgres container).
-That loses everything written since the dump.
+
+**Staging uploads:** every way back in this section makes a new container. On staging, copy the uploads out before
+it and back after it (section 4), or all but the seed files are gone.
+
+### Way back after a change of the Discourse version
+
+The command above is not enough here. The new version changes the database at its first start, also when a
+check fails after that. In a rehearsal 2026.8.0 started on a database changed by 2027.1.0 and passed the health
+check, and people could sign in, read and write. But a member's own profile, their notifications page and
+saving preferences answered with error 500, because the new version had removed a column. So the old image needs
+the old database: the dump of section 4. **What was written since the dump is lost for the forum.** It stays
+in the database that is set aside.
+
+Save this as a file, fill in the first lines and run it with `bash`:
+
+```bash
+set -e
+E=prod                          # or staging
+DUMP=<the dump of section 4>
+FORUM=society-$E-forum-1; PG=society-db-$E-forum-postgres-1; REDIS=society-$E-redis-1
+cd /opt/society
+docker exec -i $PG pg_restore --list < "$DUMP" > /dev/null
+docker compose -f apps.yml stop $E-forum
+
+# Set the changed database aside and load the dump into an empty one.
+docker exec $PG psql -U discourse -d postgres -v ON_ERROR_STOP=1 \
+  -c "ALTER DATABASE discourse RENAME TO discourse_failed_$(date -u +%Y%m%d%H%M)" -c "CREATE DATABASE discourse"
+docker exec -i $PG pg_restore -U discourse -d discourse --exit-on-error < "$DUMP"
+
+# A forum that is stopped while it migrates leaves a lock behind, and the next start waits for up to 5 minutes.
+export REDISCLI_AUTH="$(docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $FORUM | sed -n 's/^DISCOURSE_REDIS_PASSWORD=//p')"
+docker exec -e REDISCLI_AUTH $REDIS redis-cli DEL db_migration
+
+docker tag society-forum:$E-good society-forum:$E
+docker compose -f apps.yml up -d --no-deps --force-recreate $E-forum
+```
+
+- `-good` has to be the old version: `docker image inspect -f '{{index .Config.Labels "io.societyprotocol.discourse.tag"}}' society-forum:$E-good`.
+  If the new version passed its checks and the problem showed up later, the old one is `-prev`.
+- Do not load the dump over the changed database with `pg_restore --clean`. The tables that the new version added
+  would stay, and the next try to upgrade stops at them.
+- Revert the version change on the branch, or the next push deploys it again.
+- Once nothing is missing, delete the database that was set aside: `DROP DATABASE "discourse_failed_<time>"`.
+- The lock also matters without a way back: after a failed start, delete it before you deploy again. Waiting for
+  it takes up to half of the 10 minutes that the health check allows.
 
 ## 8. Staging smoke checklist
 

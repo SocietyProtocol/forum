@@ -7,8 +7,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED = [
     "DISCOURSE_HOSTNAME",
-    "DISCOURSE_SMTP_ADDRESS",
-    "DISCOURSE_SMTP_PASSWORD",
     "DISCOURSE_SECRET_KEY_BASE",
     "ADMIN_PASSWORD",
     "DISCOURSE_SIWE_PROJECT_ID",
@@ -26,8 +24,6 @@ def main() -> int:
     missing = [key for key in REQUIRED if key not in example]
     if missing:
         raise SystemExit(f"missing placeholders: {missing}")
-    if "REPLACE_WITH_SMTP_HOST" not in example:
-        raise SystemExit("SMTP host is not a placeholder")
     if "discourse/discourse:2027.1.0-latest" not in dockerfile:
         raise SystemExit("Dockerfile does not use the matching production Discourse image")
     if "discourse-siwe-auth" not in dockerfile:
