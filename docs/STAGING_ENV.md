@@ -16,7 +16,7 @@ it in outside git; never copy a value from the production env file.
 | `DISCOURSE_FORCE_HTTPS` | `true` | Behind Cloudflare and Caddy. The proxy must send `X-Forwarded-Proto: https`, otherwise the session cookie is not `secure` and the nonce is lost. |
 | Database and Redis | `staging-forum-postgres`, `staging-redis` | Own data. Never point staging at prod's database or Redis. |
 | `DISCOURSE_SECRET_KEY_BASE` | newly generated (`openssl rand -hex 64`) | Never copied from prod: sessions and tokens must not be valid across environments. |
-| Mail | Mailpit sink, or a real relay | Without working mail, new SIWE users are inactive (section 4). |
+| Mail | none | The forum runs without email addresses (section 4). |
 | `DISCOURSE_SIWE_PROJECT_ID` | Reown project with the staging hostname in its domain allowlist | Wallet modal fails to connect from a hostname that is not allowlisted. |
 | `DISCOURSE_SIWE_ETHEREUM_RPC_URL` | mainnet HTTPS RPC (placeholder) | Signature verification (including ERC-1271 contract wallets) calls it. Empty means verification fails. |
 | Badge settings | contract `0x12406bB6d11Cb641e100F1d8595c0C5e63F0bD47`, chain id `11155111`, RPC `https://ethereum-sepolia-rpc.publicnode.com` | The Sepolia badges for group sync (F2) and gating. |
@@ -60,22 +60,22 @@ secure cookie and the Reown allowlist all need a real HTTPS hostname.
 4. **Reown project id and RPC.** Hostname missing from the Reown allowlist, or empty
    `siwe_project_id` / `siwe_ethereum_rpc_url` (contract-wallet signature verification needs the RPC).
    Check: admin > Settings, search `siwe`; the browser console shows the Reown origin error.
-5. **Inactive SIWE users with no SMTP** (section 4).
+5. **New members are asked for an email address, or stay inactive**: `siwe_no_email` is off (section 4).
 6. **Production env copied to the test box**: same database or Redis, or the same
    `SECRET_KEY_BASE`. Check: `DISCOURSE_DB_HOST`, `DISCOURSE_REDIS_HOST` and the hostname differ from
    the prod values. If a test forum ever pointed at the prod database, treat it as an incident.
 
-## 4. Inactive SIWE users (no SMTP)
+## 4. No email
 
-SIWE users are created without a verified email (`primary_email_verified?` is false), so they are
-inactive until the activation mail is confirmed. With Mailpit or a relay configured, open the
-mail. Without mail, activate the user by hand (rails runner, container as in `docs/UPGRADE.md`):
+With the site setting `siwe_no_email` on, a new member needs only a wallet and a username, and
+is active at once. No mail server is needed. The settings that belong to it, the first admin,
+a lost wallet and the removal of addresses that are already stored are in the plugin README,
+"Accounts without email".
+
+Before you switch `enable_local_logins` off, make sure that an admin has signed in with a
+wallet. The way back is on the server (container as in `docs/UPGRADE.md`):
 
 ```bash
 docker exec -u discourse -w /var/www/discourse society-staging-forum-1 \
-  bundle exec rails runner 'u = User.find_by_username("REPLACE_USERNAME"); u.activate; puts [u.username, u.active?].inspect'
+  bundle exec rails runner 'SiteSetting.enable_local_logins = true'
 ```
-
-`User#activate` is the method behind the admin "Activate" button; its exact behaviour was not
-re-read against the 2026.8.0 source. If it raises, `u.update!(active: true)` does the same thing.
-If the site requires approval, also run `u.update!(approved: true)`.
