@@ -1,0 +1,77 @@
+#!/bin/bash
+# stack-release.sh staging                  pushes the images of stack-build.sh and a release image that names their
+#                                           digests, deploys that release to staging and marks it as tested there
+# stack-release.sh production sha256:<…>    deploys a release that ran on staging. Nothing is built again.
+# Needs AWS_REGION and AWS_ACCOUNT_ID, and a GitHub job that may ask for an identity token.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+env=${1:-} release=${2:-}
+[[ $env == staging && -z $release || $env == production && $release =~ ^sha256:[0-9a-f]{64}$ ]] ||
+  { echo 'Usage: stack-release.sh staging | production sha256:<digest of a release that ran on staging>' >&2; exit 2; }
+: "${AWS_REGION:?is missing in the variables of this repo}" "${AWS_ACCOUNT_ID:?is missing in the variables of this repo}"
+export AWS_REGION
+account_registry=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
+registry=$account_registry/outpost/forum
+
+# Swaps the job's GitHub identity for an hour with the deploy role. No action from someone else sees the token.
+AWS_WEB_IDENTITY_TOKEN_FILE=$(mktemp)
+export AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN=arn:aws:iam::$AWS_ACCOUNT_ID:role/outpost-$env-forum-deploy
+curl --fail --silent --show-error --header "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+  "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq --raw-output --exit-status .value > "$AWS_WEB_IDENTITY_TOKEN_FILE"
+aws ecr get-login-password | docker login --username AWS --password-stdin "$account_registry" > /dev/null
+
+if [[ $env == staging ]]; then
+  tag=${GITHUB_SHA::12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT # a tag cannot be used twice
+  push() { # push <service>: prints the pushed image with its digest
+    docker tag "forum-$1:build" "$registry/$1:$tag"
+    docker push --quiet "$registry/$1:$tag" > /dev/null
+    docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$registry/$1:$tag" | grep "^$registry/$1@"
+  }
+  for service in forum postgres; do
+    image=$(push "$service")
+    echo "${service^^}_IMAGE=$image"
+  done > infra/stack/images.env
+  docker build --quiet --platform linux/amd64 --file infra/stack/release.Dockerfile --tag forum-release:build infra/stack > /dev/null
+  release=$(push release)
+  release=${release#*@}
+  # shellcheck disable=SC2016 # the backticks are Markdown
+  printf 'Release for production, once staging looks right:\n\n```\n%s\n```\n' "$release" >> "$GITHUB_STEP_SUMMARY"
+else
+  tested=$(docker buildx imagetools inspect "$registry/release:on-staging-${release#sha256:}" --format '{{.Manifest.Digest}}') || true
+  [[ $tested == "$release" ]] || { echo 'This release never ran on staging.' >&2; exit 1; }
+fi
+
+server=$(aws ec2 describe-instances --output text --query 'Reservations[].Instances[].InstanceId' --filters \
+  "Name=tag:Name,Values=outpost-$env-$([[ $env == staging ]] && echo all || echo forum)" \
+  'Name=instance-state-name,Values=pending,running,stopping,stopped')
+[[ $server =~ ^i-[0-9a-f]+$ ]] || { echo "There is not exactly one server for the forum in $env" >&2; exit 1; }
+# The staging server sleeps when nobody needs it, and takes no command until it is awake.
+if [[ $env == staging ]]; then
+  for _ in {1..12}; do aws ec2 start-instances --instance-ids "$server" > /dev/null && break; sleep 10; done
+fi
+id=
+for _ in {1..30}; do
+  id=$(aws ssm send-command --document-name "outpost-$env-forum-deploy" --instance-ids "$server" \
+    --parameters "release=$release" --query Command.CommandId --output text) && break
+  sleep 10
+done
+[[ -n $id ]] || { echo 'The server took no command.' >&2; exit 1; }
+
+status=Pending
+for _ in {1..360}; do
+  sleep 5
+  status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$server" --query Status --output text 2> /dev/null || echo Pending)
+  [[ $status =~ ^(Pending|InProgress|Delayed)$ ]] || break
+done
+# Anyone can read this log, so it shows only the last line of the server's answer.
+aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
+  --query '[StandardOutputContent, StandardErrorContent]' --output json | jq -r '.[] | rtrimstr("\n") | split("\n") | last // empty'
+[[ $status == Success ]] || { echo "Deploy ended with: $status. The full answer is in AWS, under Run Command." >&2; exit 1; }
+
+# "live" keeps an image in the store while it runs. "on-staging" lets a release into production.
+mark() { docker buildx imagetools create --prefer-index=false --tag "${1%@*}:$2" "$1" > /dev/null; }
+box=$(docker create --quiet "$registry/release@$release" none)
+images=$(docker cp "$box:/images.env" - | tar --extract --to-stdout | cut -d= -f2)
+docker rm "$box" > /dev/null
+for image in $images "$registry/release@$release"; do mark "$image" "live-$env"; done
+[[ $env != staging ]] || mark "$registry/release@$release" "on-staging-${release#sha256:}"

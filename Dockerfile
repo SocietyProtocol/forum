@@ -46,9 +46,17 @@ COPY --from=build --chown=discourse:discourse /var/www/discourse/public/plugins 
 COPY --from=build --chown=discourse:discourse /var/www/discourse/public/assets public/assets
 COPY --from=build --chown=discourse:discourse /var/www/discourse/app/assets/generated/discourse-siwe-auth app/assets/generated/discourse-siwe-auth
 COPY seed-uploads /opt/discourse-seed-uploads
-COPY persist-uploads.sh /etc/runit/1.d/00-persist-uploads
+COPY --chmod=755 persist-uploads.sh /etc/runit/1.d/00-persist-uploads
+# Two ways to start, one image: /sbin/boot (runit, as root) with deploy-aws.yml, and
+# start-forum without root with infra/stack/compose.yml.
+COPY --chmod=755 infra/stack/forum/start.sh /usr/local/bin/start-forum
+COPY infra/stack/forum/nginx.conf /etc/nginx/forum.conf
 COPY fix-nginx.sh /tmp/fix-nginx.sh
-RUN bash /tmp/fix-nginx.sh && rm /tmp/fix-nginx.sh
+# New volumes take over the owner of these two folders. start.sh says what the archive is for.
+RUN bash /tmp/fix-nginx.sh && rm /tmp/fix-nginx.sh \
+  && mkdir -p /opt/forum \
+  && install -d -o discourse -g www-data /shared /var/nginx/cache \
+  && tar --create --file /opt/forum/writable.tar tmp app/assets/generated
 ENV PRECOMPILE_ON_BOOT=0 \
     DISABLE_LETSENCRYPT=1 \
     UNICORN_WORKERS=2
