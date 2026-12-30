@@ -1,13 +1,15 @@
-# The forum on its own server (infra/stack). Starts only by hand: Actions > Deploy to the forum server > Run workflow.
+# The forum on its own server (infra/stack). Starts with every push, or by hand: Actions > Deploy to the forum server >
+# Run workflow.
 #   Branch staging: builds the images and puts them on staging.
-#   Branch main: puts a release that ran on staging on production. Nothing is built again.
-# deploy-aws.yml is a separate deployment and knows nothing of this one.
+#   Branch main: puts the release on production that ran on staging with exactly these files. Nothing is built again.
 name: Deploy to the forum server
 on:
+  push:
+    branches: [main, staging]
   workflow_dispatch:
     inputs:
       release:
-        description: Only for production, on main. The release to deploy (sha256:…, from the summary of a staging run)
+        description: Only on main, to go back. Another release that ran on staging (sha256:…, from the summary of its run)
         required: false
         type: string
 
@@ -44,7 +46,7 @@ jobs:
     # Not a re-run: for AWS that still comes from whoever started the first one, but others can click it too.
     if: github.ref == 'refs/heads/main' && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 60
     permissions:
       contents: read
       id-token: write
