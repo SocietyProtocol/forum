@@ -27,7 +27,11 @@ services:
       DISCOURSE_FORCE_HTTPS: 'true'
       DISCOURSE_SIDEKIQ_WORKERS: '3'
       DISCOURSE_SIWE_SOCIETY_SUBGRAPH_URL: http://gateway.internal:8080/graphql
-      DISCOURSE_SMTP_PORT: '587' # Discourse would take 25. STARTTLS is on by default.
+      # The forum runs without email, so there is no mail server. These three belong to it and are not in the admin
+      # pages. The others are in the plugin's README, "Accounts without email".
+      DISCOURSE_ALLOW_EMAIL_INVITES: 'false'
+      DISCOURSE_ENABLE_SECONDARY_EMAILS: 'false'
+      DISCOURSE_ENABLE_PASSKEYS: 'false'
       # backup.sh makes the copies, so there is no need for the whole database to be on offer in the admin pages
       DISCOURSE_ENABLE_BACKUPS: 'false'
       UNICORN_WORKERS: '2'
@@ -108,6 +112,6 @@ volumes:
   redis:
 
 networks:
-  default: # the way out: Cloudflare, mail, Ethereum RPC, the query gateway
+  default: # the way out: Cloudflare, Ethereum RPC, the query gateway
   database: { internal: true }
   redis: { internal: true }

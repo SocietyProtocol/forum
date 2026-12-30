@@ -437,8 +437,11 @@ sections 3 to 7 describe.
   Repo variables: `AWS_REGION`, `AWS_ACCOUNT_ID`.
 - **Settings.** `infra/stack/settings.txt` lists them all. A changed setting needs a deploy.
 - **Checks.** `check.sh` runs on the server after each start. If it fails, the server goes back to the release before.
-  A mail server or query gateway that does not answer gives a warning only. To send one real mail:
-  `outpost-compose forum exec forum bundle exec rake 'emails:test[you@example.org]'`.
+  A query gateway that does not answer gives a warning only.
+- **No email.** No mail server is set, and the server needs no open port for mail. Three settings are fixed in
+  `compose.yml`. The others are site settings: the plugin README, "Accounts without email", lists them. Set them once
+  in a new forum, and also after restoring a copy of a forum that did not have them yet.
+- **First admin** of a new forum: the plugin README, "The first admin". Its commands run as shown under "Commands".
 - **Way back after a version bump.** See below.
 - **Copies.** `backup.sh`: the database every hour, the uploads once a day. Backups in the admin pages are off.
 - **Rights.** All containers run without root, without capabilities, on a read-only file system. The forum does not use

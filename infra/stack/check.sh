@@ -1,6 +1,6 @@
 #!/bin/bash
 # Runs on the server once the services are up. Fails if this release does not work.
-# A gateway or mail server that does not answer only gives a warning: going back to the previous release would not help.
+# A query gateway that does not answer only gives a warning: going back to the previous release would not help.
 set -euo pipefail
 cd "$(dirname "$0")"
 
@@ -37,9 +37,5 @@ url = \"$DISCOURSE_SIWE_SOCIETY_SUBGRAPH_URL\"
 header = \"Authorization: Bearer $DISCOURSE_SIWE_SOCIETY_SUBGRAPH_TOKEN\"
 json = \"{}\"") || true
 [[ $gateway =~ ^(200|400|403)$ ]] || echo "Warning: the query gateway answers $gateway" >&2
-# Signs in to the mail server, but sends nothing
-curl --silent --show-error --max-time 20 --output /dev/null --ssl-reqd --request NOOP --variable %DISCOURSE_SMTP_USER_NAME \
-  --variable %DISCOURSE_SMTP_PASSWORD --expand-user '{{DISCOURSE_SMTP_USER_NAME}}:{{DISCOURSE_SMTP_PASSWORD}}' \
-  "smtp://$DISCOURSE_SMTP_ADDRESS:$DISCOURSE_SMTP_PORT" || echo 'Warning: signing in to the mail server failed, so no mail goes out' >&2
 exit $failed
 SH

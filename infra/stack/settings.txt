@@ -1,17 +1,11 @@
 # Every setting in SSM Parameter Store, as /outpost/<environment>/forum/<line>. "?" at the end = optional.
 # What is the same everywhere is in compose.yml. A name DISCOURSE_X sets the site setting x and locks it in the admin pages.
 forum/DISCOURSE_HOSTNAME
-# Whoever signs up with one of these mail addresses becomes administrator. Comma-separated.
-forum/DISCOURSE_DEVELOPER_EMAILS
 # openssl rand -hex 64. A new one signs everyone out.
 forum/DISCOURSE_SECRET_KEY_BASE
 # The same password twice: the database sets it at its first start, the forum signs in with it. openssl rand -hex 32
 forum/DISCOURSE_DB_PASSWORD
 postgres/POSTGRES_PASSWORD
-# Mail goes out on port 587 with STARTTLS (compose.yml). The servers allow no other port for mail.
-forum/DISCOURSE_SMTP_ADDRESS
-forum/DISCOURSE_SMTP_USER_NAME
-forum/DISCOURSE_SMTP_PASSWORD
 # Sign-in with a wallet: the Reown project, and an RPC for the chain that contract wallets are on
 forum/DISCOURSE_SIWE_PROJECT_ID
 forum/DISCOURSE_SIWE_ETHEREUM_RPC_URL
