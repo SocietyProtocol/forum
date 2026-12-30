@@ -1,13 +1,14 @@
 #!/bin/bash
 # stack-release.sh staging                  pushes the images of stack-build.sh and a release image that names their
 #                                           digests, deploys that release to staging and marks it as tested there
-# stack-release.sh production sha256:<…>    deploys a release that ran on staging. Nothing is built again.
+# stack-release.sh production [sha256:<…>]  deploys the release that ran on staging with exactly the files of this
+#                                           commit, or the given one. Nothing is built again.
 # Needs AWS_REGION and AWS_ACCOUNT_ID, and a GitHub job that may ask for an identity token.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 env=${1:-} release=${2:-}
-[[ $env == staging && -z $release || $env == production && $release =~ ^sha256:[0-9a-f]{64}$ ]] ||
-  { echo 'Usage: stack-release.sh staging | production sha256:<digest of a release that ran on staging>' >&2; exit 2; }
+[[ $env == staging && -z $release || $env == production && $release =~ ^(sha256:[0-9a-f]{64})?$ ]] ||
+  { echo 'Usage: stack-release.sh staging | production [sha256:<digest of a release that ran on staging>]' >&2; exit 2; }
 : "${AWS_REGION:?is missing in the variables of this repo}" "${AWS_ACCOUNT_ID:?is missing in the variables of this repo}"
 export AWS_REGION
 account_registry=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
@@ -19,6 +20,18 @@ export AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN=arn:aws:iam::$AWS_ACCOUNT_ID:rol
 curl --fail --silent --show-error --header "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
   "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq --raw-output --exit-status .value > "$AWS_WEB_IDENTITY_TOKEN_FILE"
 aws ecr get-login-password | docker login --username AWS --password-stdin "$account_registry" > /dev/null
+
+files=files-$(git rev-parse 'HEAD^{tree}') # the same for a merge that changes nothing
+in_store() { # in_store <tag>: the release with this mark, or nothing
+  local answer
+  if answer=$(aws ecr describe-images --repository-name outpost/forum/release --image-ids "imageTag=$1" \
+    --query 'imageDetails[0].imageDigest' --output text 2>&1); then
+    echo "$answer"
+  elif [[ $answer != *ImageNotFoundException* ]]; then
+    echo "$answer" >&2
+    return 1
+  fi
+}
 
 if [[ $env == staging ]]; then
   tag=${GITHUB_SHA::12}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT # a tag cannot be used twice
@@ -37,8 +50,15 @@ if [[ $env == staging ]]; then
   # shellcheck disable=SC2016 # the backticks are Markdown
   printf 'Release for production, once staging looks right:\n\n```\n%s\n```\n' "$release" >> "$GITHUB_STEP_SUMMARY"
 else
-  tested=$(docker buildx imagetools inspect "$registry/release:on-staging-${release#sha256:}" --format '{{.Manifest.Digest}}') || true
-  [[ $tested == "$release" ]] || { echo 'This release never ran on staging.' >&2; exit 1; }
+  if [[ -z $release ]]; then
+    for _ in {1..40}; do # its deploy to staging may still be running
+      release=$(in_store "$files")
+      [[ -z $release ]] || break
+      sleep 30
+    done
+    [[ -n $release ]] || { echo 'Nothing with exactly these files ran on staging. Merge them into staging first, then run this again.' >&2; exit 1; }
+  fi
+  [[ $(in_store "on-staging-${release#sha256:}") == "$release" ]] || { echo 'This release never ran on staging.' >&2; exit 1; }
 fi
 
 server=$(aws ec2 describe-instances --output text --query 'Reservations[].Instances[].InstanceId' --filters \
@@ -68,10 +88,15 @@ aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
   --query '[StandardOutputContent, StandardErrorContent]' --output json | jq -r '.[] | rtrimstr("\n") | split("\n") | last // empty'
 [[ $status == Success ]] || { echo "Deploy ended with: $status. The full answer is in AWS, under Run Command." >&2; exit 1; }
 
-# "live" keeps an image in the store while it runs. "on-staging" lets a release into production.
+# "live" keeps an image in the store while it runs. "on-staging" lets a release into production,
+# "files" finds it for a push to main.
 mark() { docker buildx imagetools create --prefer-index=false --tag "${1%@*}:$2" "$1" > /dev/null; }
 box=$(docker create --quiet "$registry/release@$release" none)
 images=$(docker cp "$box:/images.env" - | tar --extract --to-stdout | cut -d= -f2)
 docker rm "$box" > /dev/null
 for image in $images "$registry/release@$release"; do mark "$image" "live-$env"; done
-[[ $env != staging ]] || mark "$registry/release@$release" "on-staging-${release#sha256:}"
+if [[ $env == staging ]]; then
+  mark "$registry/release@$release" "on-staging-${release#sha256:}"
+  # A mark cannot move. A second run with the same files keeps the first release, which ran on staging too.
+  [[ -n $(in_store "$files") ]] || mark "$registry/release@$release" "$files"
+fi

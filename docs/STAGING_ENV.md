@@ -1,7 +1,7 @@
 # Staging twin: environment and self-diagnosis
 
-`staging-forum.societyprotocol.io` is the single sanctioned test forum: the AWS
-service `staging-forum`, built from this repo's `staging` branch with the same
+`staging-forum.societyprotocol.io` is the single sanctioned test forum: the stack
+`infra/stack` on the staging server, built from this repo's `staging` branch with the same
 `Dockerfile` as prod. Test gating and group sync there. A hand-built forum is
 not a substitute (section 3 lists why those fail).
 
@@ -13,8 +13,8 @@ it in outside git; never copy a value from the production env file.
 | Setting | Staging value | Why it matters |
 | --- | --- | --- |
 | `DISCOURSE_HOSTNAME` | `staging-forum.societyprotocol.io` | The SIWE message domain must equal `Discourse.base_url`, or login fails with "Invalid domain". |
-| `DISCOURSE_FORCE_HTTPS` | `true` | Behind Cloudflare and Caddy. The proxy must send `X-Forwarded-Proto: https`, otherwise the session cookie is not `secure` and the nonce is lost. |
-| Database and Redis | `staging-forum-postgres`, `staging-redis` | Own data. Never point staging at prod's database or Redis. |
+| `DISCOURSE_FORCE_HTTPS` | `true` | Behind Cloudflare. The proxy must send `X-Forwarded-Proto: https`, otherwise the session cookie is not `secure` and the nonce is lost. |
+| Database and Redis | the stack's own | Own data. Never point staging at prod's database or Redis. |
 | `DISCOURSE_SECRET_KEY_BASE` | newly generated (`openssl rand -hex 64`) | Never copied from prod: sessions and tokens must not be valid across environments. |
 | Mail | none | The forum runs without email addresses (section 4). |
 | `DISCOURSE_SIWE_PROJECT_ID` | Reown project with the staging hostname in its domain allowlist | Wallet modal fails to connect from a hostname that is not allowlisted. |
@@ -30,10 +30,6 @@ Do not restore anonymised production data into staging for gating tests. Prod
 users have mainnet addresses that hold none of the Sepolia badges, the badge ids
 and contract differ, and `user_associated_accounts.provider_uid` holds real member
 wallets. Seed staging with named test users and Sepolia badges instead.
-
-Staging container sizing: the forum container has a memory limit (about 1 GB). A
-`rails runner` in it needs temporary headroom
-(`docker update --memory 2g --memory-swap 4g <container>`, then set it back).
 
 ## 2. A private sandbox for Fritz
 
@@ -76,6 +72,6 @@ Before you switch `enable_local_logins` off, make sure that an admin has signed 
 wallet. The way back is on the server (container as in `docs/UPGRADE.md`):
 
 ```bash
-docker exec -u discourse -w /var/www/discourse society-staging-forum-1 \
+outpost-compose forum exec forum \
   bundle exec rails runner 'SiteSetting.enable_local_logins = true'
 ```
