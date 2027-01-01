@@ -174,7 +174,7 @@ version, compares the rows of every table with the dump and migrates.
 - **Deploy.** Every push to `staging` builds and deploys to staging, and its summary names the release. Every push to
   `main` deploys the release to production that ran on staging with exactly the same files. By hand: Actions > Deploy
   to the forum server > Run workflow.
-  Repo variables: `AWS_REGION`, `AWS_ACCOUNT_ID`.
+  Repo variable: `AWS_REGION`. Repo secret, only so that GitHub masks it in the logs: `AWS_ACCOUNT_ID`.
 - **Settings.** `infra/stack/settings.txt` lists them all. A changed setting needs a deploy.
 - **Checks.** `check.sh` runs on the server after each start. If it fails, the server goes back to the release before.
   A query gateway that does not answer gives a warning only.

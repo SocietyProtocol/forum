@@ -9,7 +9,7 @@ cd "$(dirname "$0")/../.."
 env=${1:-} release=${2:-}
 [[ $env == staging && -z $release || $env == production && $release =~ ^(sha256:[0-9a-f]{64})?$ ]] ||
   { echo 'Usage: stack-release.sh staging | production [sha256:<digest of a release that ran on staging>]' >&2; exit 2; }
-: "${AWS_REGION:?is missing in the variables of this repo}" "${AWS_ACCOUNT_ID:?is missing in the variables of this repo}"
+: "${AWS_REGION:?is missing in the variables of this repo}" "${AWS_ACCOUNT_ID:?is missing in the secrets of this repo}"
 export AWS_REGION
 account_registry=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
 registry=$account_registry/outpost/forum
