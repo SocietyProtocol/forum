@@ -14,7 +14,7 @@ state='The database was not changed. The forum is off. To start it as it was: do
 trap '[[ $? == 0 ]] || echo "The restore FAILED. $state" >&2' EXIT
 
 docker compose stop cloudflared forum
-docker compose up --detach --wait postgres redis
+docker compose up --detach --wait --wait-timeout 300 postgres redis
 db dropdb --if-exists discourse_restore # what a failed attempt left
 db new-database discourse_restore
 # As the forum's own role: a dump can hold any command, and this role can't do harm outside its database.

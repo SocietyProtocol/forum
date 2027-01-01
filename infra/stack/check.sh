@@ -5,11 +5,9 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 # The background jobs start last. Each process writes a sign of life to Redis, which ends after a minute.
-alive() {
-  docker compose exec -T redis sh -c 'for p in $(redis-cli -n 1 smembers processes); do redis-cli -n 1 exists "$p"; done' | grep --count 1
-}
-for _ in {1..30}; do ! alive > /dev/null || break; sleep 2; done
-alive > /dev/null || { echo 'The background jobs do not run' >&2; exit 1; }
+docker compose exec -T redis timeout 90 sh -c '
+  until for p in $(redis-cli -n 1 smembers processes); do redis-cli -n 1 exists "$p"; done | grep -q 1; do sleep 2; done
+' || { echo 'The background jobs do not run' >&2; exit 1; }
 
 docker compose exec -T forum bash -s <<'SH'
 failed=0
