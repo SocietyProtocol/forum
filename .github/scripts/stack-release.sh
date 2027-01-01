@@ -87,7 +87,7 @@ for _ in {1..30}; do
 done
 [[ -n $id ]] || { echo 'The server took no command.' >&2; exit 1; }
 
-# The server has 5 minutes to take the command, and AWS ends a deploy after 75 minutes at the latest. This waits longer,
+# The server has 5 minutes to take the command, and AWS ends a deploy after 78 minutes at the latest. This waits longer,
 # so that the run shows how it ended.
 end=$((SECONDS + 85 * 60)) status=Pending failures=0 problem=$(mktemp)
 while [[ $status =~ ^(Pending|InProgress|Delayed|Cancelling)$ ]]; do
