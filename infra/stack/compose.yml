@@ -3,6 +3,9 @@
 # Needed from the server: GATEWAY_IP, the private address of the server with the query gateway.
 name: forum
 
+# Seconds a deploy gives this release to start before it goes back to the one before
+x-start-limit: 900
+
 x-service: &service
   restart: unless-stopped
   read_only: true
@@ -12,6 +15,14 @@ x-service: &service
   logging:
     driver: local
     options: { max-size: 10m, max-file: '5' }
+
+# Every check starts a program in the container, so they are frequent only until the service has started.
+x-check: &check
+  interval: 5m
+  timeout: 5s
+  retries: 3
+  start_period: 20m # longer than x-start-limit: the first start of a new version changes the database first
+  start_interval: 3s
 
 services:
   forum:
@@ -52,12 +63,9 @@ services:
     mem_limit: 2560m
     stop_grace_period: 40s # a request may take 30 seconds
     healthcheck:
+      <<: *check
       test: [CMD, curl, --fail, --silent, --max-time, '5', --header, 'X-Forwarded-Proto: https', 'http://127.0.0.1/srv/status']
-      interval: 15s
       timeout: 6s
-      retries: 4
-      start_period: 15m # the first start of a new version changes the database first
-      start_interval: 3s
 
   postgres:
     <<: *service
@@ -69,13 +77,9 @@ services:
     networks: [database]
     mem_limit: 640m
     stop_grace_period: 60s
-    healthcheck: &check
+    healthcheck:
+      <<: *check
       test: [CMD, pg_isready, --quiet, --host=127.0.0.1, --username=discourse, --dbname=discourse]
-      interval: 15s
-      timeout: 5s
-      retries: 4
-      start_period: 60s
-      start_interval: 2s
 
   # Holds waiting jobs, counters and caches. No password: only the forum is on this network.
   redis:
@@ -97,11 +101,8 @@ services:
     env_file: [{ path: env/cloudflared.env, format: raw }]
     mem_limit: 96m
     healthcheck:
+      <<: *check
       test: [CMD, cloudflared, tunnel, --metrics, '127.0.0.1:20241', ready]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
 
 volumes:
   shared: # uploads

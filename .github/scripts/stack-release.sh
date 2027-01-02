@@ -19,11 +19,12 @@ AWS_WEB_IDENTITY_TOKEN_FILE=$(mktemp)
 export AWS_WEB_IDENTITY_TOKEN_FILE AWS_ROLE_ARN=arn:aws:iam::$AWS_ACCOUNT_ID:role/outpost-$env-forum-deploy
 sign_in() {
   rm -rf ~/.aws/cli/cache # or it goes on with the hour that has already begun
-  curl --fail --silent --show-error --header "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-    "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq --raw-output --exit-status .value > "$AWS_WEB_IDENTITY_TOKEN_FILE"
+  curl --fail --silent --show-error --max-time 30 --header "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+    "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=sts.amazonaws.com" | jq --raw-output --exit-status .value > "$AWS_WEB_IDENTITY_TOKEN_FILE" &&
+    aws ecr get-login-password | docker login --username AWS --password-stdin "$account_registry" > /dev/null &&
+    signed_in=$SECONDS
 }
 sign_in
-aws ecr get-login-password | docker login --username AWS --password-stdin "$account_registry" > /dev/null
 
 files=files-$(git rev-parse 'HEAD^{tree}') # the same for a merge that changes nothing
 in_store() { # in_store <tag>: the release with this mark, or nothing
@@ -73,6 +74,7 @@ server=$(aws ec2 describe-instances --output text --query 'Reservations[].Instan
   "Name=tag:Name,Values=outpost-$env-$([[ $env == staging ]] && echo all || echo forum)" \
   'Name=instance-state-name,Values=pending,running,stopping,stopped')
 [[ $server =~ ^i-[0-9a-f]+$ ]] || { echo "There is not exactly one server for the forum in $env" >&2; exit 1; }
+echo "::add-mask::$server"
 # The staging server sleeps when nobody needs it, and takes no command until it is awake.
 if [[ $env == staging ]]; then
   for _ in {1..12}; do aws ec2 start-instances --instance-ids "$server" > /dev/null && break; sleep 10; done
@@ -80,20 +82,29 @@ fi
 id=
 for _ in {1..30}; do
   id=$(aws ssm send-command --document-name "outpost-$env-forum-deploy" --instance-ids "$server" \
-    --parameters "release=$release" --query Command.CommandId --output text) && break
+    --timeout-seconds 300 --parameters "release=$release" --query Command.CommandId --output text) && break
   sleep 10
 done
 [[ -n $id ]] || { echo 'The server took no command.' >&2; exit 1; }
 
-status=Pending
-for _ in {1..360}; do
+# The server has 5 minutes to take the command, and AWS ends a deploy after 78 minutes at the latest. This waits longer,
+# so that the run shows how it ended.
+end=$((SECONDS + 85 * 60)) status=Pending failures=0 problem=$(mktemp)
+while [[ $status =~ ^(Pending|InProgress|Delayed|Cancelling)$ ]]; do
+  ((SECONDS < end)) || { echo 'Still no end after 85 minutes. How the deploy stands is in AWS, under Run Command.' >&2; exit 1; }
   sleep 5
-  status=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$server" --query Status --output text 2> /dev/null || echo Pending)
-  [[ $status =~ ^(Pending|InProgress|Delayed)$ ]] || break
+  ((SECONDS - signed_in < 45 * 60)) || sign_in || true # tries again at the next round
+  if answer=$(aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
+    --query '[Status, StandardOutputContent, StandardErrorContent]' --output json 2> "$problem"); then
+    status=$(jq -r '.[0]' <<< "$answer") failures=0
+  elif ((++failures == 20)); then
+    cat "$problem" >&2
+    echo 'AWS does not say how the deploy stands. It may still be running: see AWS, under Run Command.' >&2
+    exit 1
+  fi
 done
 # Anyone can read this log, so it shows only the last line of the server's answer.
-aws ssm get-command-invocation --command-id "$id" --instance-id "$server" \
-  --query '[StandardOutputContent, StandardErrorContent]' --output json | jq -r '.[] | rtrimstr("\n") | split("\n") | last // empty'
+jq -r '.[1:][] | rtrimstr("\n") | split("\n") | last // empty' <<< "$answer"
 [[ $status == Success ]] || { echo "Deploy ended with: $status. The full answer is in AWS, under Run Command." >&2; exit 1; }
 
 # "live" keeps an image in the store while it runs. "on-staging" lets a release into production,
